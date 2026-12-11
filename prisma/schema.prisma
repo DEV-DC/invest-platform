@@ -1,0 +1,300 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ---------- Platform settings: everything the super admin can change ----------
+
+/// Key/value settings. `value` is JSON so one table holds brand, theme, contact, legal and feature flags.
+model Setting {
+  key       String   @id
+  value     Json
+  updatedAt DateTime @updatedAt
+}
+
+/// Editable copy and sections for the public website and app screens.
+model ContentBlock {
+  id        String   @id @default(cuid())
+  page      String // e.g. "home"
+  key       String // e.g. "hero", "steps", "trust"
+  title     String?
+  body      String?
+  data      Json?
+  sort      Int      @default(0)
+  active    Boolean  @default(true)
+  updatedAt DateTime @updatedAt
+
+  @@unique([page, key])
+}
+
+model NavItem {
+  id     String  @id @default(cuid())
+  area   String // "header" | "footer"
+  label  String
+  href   String
+  sort   Int     @default(0)
+  active Boolean @default(true)
+}
+
+model Faq {
+  id       String  @id @default(cuid())
+  question String
+  answer   String
+  sort     Int     @default(0)
+  active   Boolean @default(true)
+}
+
+// ---------- People and access ----------
+
+model Role {
+  id          String   @id @default(cuid())
+  name        String   @unique
+  permissions String[] // e.g. ["*"] or ["securities.read","orders.write"]
+  users       User[]
+}
+
+enum UserKind {
+  INVESTOR
+  PARTNER
+  STAFF
+}
+
+enum KycStatus {
+  NOT_STARTED
+  PENDING
+  VERIFIED
+  REJECTED
+}
+
+model User {
+  id           String    @id @default(cuid())
+  kind         UserKind  @default(INVESTOR)
+  name         String
+  email        String?   @unique
+  mobile       String?   @unique
+  passwordHash String?
+  pan          String?
+  roleId       String?
+  role         Role?     @relation(fields: [roleId], references: [id])
+  managerId    String? // reporting hierarchy (RM -> leader -> admin)
+  manager      User?     @relation("Hierarchy", fields: [managerId], references: [id])
+  reports      User[]    @relation("Hierarchy")
+  partnerId    String? // investor introduced by a partner
+  partner      User?     @relation("PartnerClients", fields: [partnerId], references: [id])
+  clients      User[]    @relation("PartnerClients")
+  priceGroupId String?
+  priceGroup   PriceGroup? @relation(fields: [priceGroupId], references: [id])
+  kycStatus    KycStatus @default(NOT_STARTED)
+  bankAccount  String?
+  ifsc         String?
+  dematId      String?
+  active       Boolean   @default(true)
+  createdAt    DateTime  @default(now())
+  orders       Order[]   @relation("OrderUser")
+  partnerOrders Order[]  @relation("OrderPartner")
+  holdings     Holding[]
+  commissions  Commission[]
+  auditLogs    AuditLog[]
+}
+
+// ---------- Products and pricing ----------
+
+enum SecurityType {
+  UNLISTED
+  LISTED
+  MUTUAL_FUND
+  BASKET
+}
+
+enum ListingStatus {
+  DRAFT
+  ACTIVE
+  HIDDEN
+}
+
+model Security {
+  id              String        @id @default(cuid())
+  type            SecurityType
+  slug            String        @unique
+  name            String
+  isin            String?
+  symbol          String? // NSE/BSE symbol for listed
+  sector          String?
+  category        String? // MF category
+  riskLevel       Int? // 1..6 for MF
+  status          ListingStatus @default(DRAFT)
+  visibleInvestor Boolean       @default(true)
+  visiblePartner  Boolean       @default(true)
+  featured        Boolean       @default(false)
+  price           Decimal       @db.Decimal(14, 2) // buy price shown to investor / NAV / LTP
+  sellPrice       Decimal?      @db.Decimal(14, 2) // price we buy back at
+  change1y        Decimal?      @db.Decimal(7, 2)
+  minQty          Int           @default(1)
+  lotSize         Int           @default(1)
+  about           String?
+  attributes      Json? // free-form: valuation, revenue, P/E, AUM, expense ratio, ...
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+  slabs           PriceSlab[]
+  history         PricePoint[]
+  orders          Order[]
+  holdings        Holding[]
+}
+
+model PricePoint {
+  id         String   @id @default(cuid())
+  securityId String
+  security   Security @relation(fields: [securityId], references: [id], onDelete: Cascade)
+  date       DateTime
+  price      Decimal  @db.Decimal(14, 2)
+
+  @@index([securityId, date])
+}
+
+/// Quantity-based price: buying minQty or more uses this price.
+model PriceSlab {
+  id         String   @id @default(cuid())
+  securityId String
+  security   Security @relation(fields: [securityId], references: [id], onDelete: Cascade)
+  minQty     Int
+  price      Decimal  @db.Decimal(14, 2)
+}
+
+/// A group gives its members a markup or discount in percent on every price.
+model PriceGroup {
+  id          String  @id @default(cuid())
+  name        String  @unique
+  discountPct Decimal @default(0) @db.Decimal(5, 2)
+  users       User[]
+}
+
+// ---------- Orders, money, settlement ----------
+
+enum OrderSide {
+  BUY
+  SELL
+}
+
+enum OrderStatus {
+  CREATED
+  PAID
+  TRANSFER_PENDING
+  CREDITED
+  CANCELLED
+  REFUNDED
+}
+
+model Order {
+  id          String      @id @default(cuid())
+  number      String      @unique
+  userId      String
+  user        User        @relation("OrderUser", fields: [userId], references: [id])
+  partnerId   String?
+  partner     User?       @relation("OrderPartner", fields: [partnerId], references: [id])
+  securityId  String
+  security    Security    @relation(fields: [securityId], references: [id])
+  side        OrderSide   @default(BUY)
+  qty         Decimal     @db.Decimal(16, 4)
+  rate        Decimal     @db.Decimal(14, 2)
+  costRate    Decimal?    @db.Decimal(14, 2) // our buy-back price at order time; spread = rate - costRate
+  amount      Decimal     @db.Decimal(14, 2)
+  charges     Decimal     @default(0) @db.Decimal(14, 2)
+  status      OrderStatus @default(CREATED)
+  lockedUntil DateTime?
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+  payments    Payment[]
+  settlement  Settlement?
+  commission  Commission?
+}
+
+enum PaymentStatus {
+  CREATED
+  CAPTURED
+  FAILED
+  REFUNDED
+}
+
+model Payment {
+  id          String        @id @default(cuid())
+  orderId     String
+  order       Order         @relation(fields: [orderId], references: [id])
+  gateway     String // "razorpay" | "mock"
+  gatewayRef  String?       @unique
+  paymentRef  String?
+  method      String?
+  amount      Decimal       @db.Decimal(14, 2)
+  status      PaymentStatus @default(CREATED)
+  raw         Json?
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+}
+
+model Settlement {
+  id            String    @id @default(cuid())
+  orderId       String    @unique
+  order         Order     @relation(fields: [orderId], references: [id])
+  disNumber     String?
+  proofUrl      String?
+  transferredAt DateTime?
+  creditedAt    DateTime?
+  note          String?
+}
+
+model Holding {
+  id         String   @id @default(cuid())
+  userId     String
+  user       User     @relation(fields: [userId], references: [id])
+  securityId String
+  security   Security @relation(fields: [securityId], references: [id])
+  qty        Decimal  @db.Decimal(16, 4)
+  avgCost    Decimal  @db.Decimal(14, 2)
+
+  @@unique([userId, securityId])
+}
+
+enum CommissionStatus {
+  ACCRUED
+  APPROVED
+  PAID
+}
+
+model Commission {
+  id        String           @id @default(cuid())
+  partnerId String
+  partner   User             @relation(fields: [partnerId], references: [id])
+  orderId   String           @unique
+  order     Order            @relation(fields: [orderId], references: [id])
+  amount    Decimal          @db.Decimal(14, 2)
+  status    CommissionStatus @default(ACCRUED)
+  createdAt DateTime         @default(now())
+}
+
+model AuditLog {
+  id        String   @id @default(cuid())
+  actorId   String?
+  actor     User?    @relation(fields: [actorId], references: [id])
+  action    String
+  entity    String
+  entityId  String?
+  before    Json?
+  after     Json?
+  createdAt DateTime @default(now())
+
+  @@index([entity, entityId])
+}
+
+model OtpCode {
+  id        String   @id @default(cuid())
+  mobile    String
+  codeHash  String
+  expiresAt DateTime
+  used      Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  @@index([mobile])
+}

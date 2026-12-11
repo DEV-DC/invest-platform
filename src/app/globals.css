@@ -1,0 +1,42 @@
+@import "tailwindcss";
+
+/* Theme values come from Admin → Settings → Theme and are written into :root at request time. */
+@theme inline {
+  --color-primary: var(--primary);
+  --color-primary-dark: var(--primary-dark);
+  --color-accent: var(--accent);
+  --color-ink: var(--ink);
+  --color-muted: var(--muted);
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-line: var(--line);
+  --color-gain: var(--gain);
+  --color-loss: var(--loss);
+  --radius-card: var(--radius);
+  --font-display: var(--font-display);
+  --font-sans: var(--font-body);
+}
+
+html { -webkit-text-size-adjust: 100%; }
+body { background: var(--bg); color: var(--ink); font-family: var(--font-body); }
+h1, h2, h3, .font-display { font-family: var(--font-display); letter-spacing: -0.02em; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.num { font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+@utility btn { @apply inline-flex items-center justify-center gap-2 rounded-xl px-5 h-12 font-semibold transition active:scale-[.98] disabled:opacity-50; }
+@utility btn-primary { @apply btn bg-primary text-white hover:bg-primary-dark; }
+@utility btn-accent { @apply btn bg-accent text-primary-dark hover:brightness-95; }
+@utility btn-ghost { @apply btn border border-line bg-bg hover:bg-surface; }
+@utility card { @apply rounded-card bg-bg border border-line; }
+@utility input { @apply w-full h-11 rounded-lg border border-line bg-bg px-3 text-base outline-none focus:border-primary; }
+@utility label { @apply block text-sm font-medium text-muted mb-1; }
+@utility chip { @apply inline-flex items-center rounded-md px-2 py-0.5 text-xs font-semibold; }
+@utility tbl { @apply w-full text-sm border-separate border-spacing-0; }
+
+@layer components {
+  .tbl th { text-align: left; font-weight: 600; color: var(--muted); padding: 10px 12px; border-bottom: 1px solid var(--line); background: var(--surface); white-space: nowrap; }
+  .tbl td { padding: 10px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  .tbl tbody tr:last-child td { border-bottom: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
